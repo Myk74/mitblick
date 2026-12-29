@@ -64,6 +64,8 @@ MITBLICK_HOSTS=mitblick.example.com
 
 `MITBLICK_PASSWORD` wird nur einmal abgefragt, wenn das erste Konto angelegt wird. So kann das niemand sonst tun. `MITBLICK_PORT` ändert den Port.
 
+Am Handy passt sich die Oberfläche an. Aufnehmen lassen sich dort Gespräche vor Ort, den Bildschirm teilen Handy-Browser nicht. Öffnen Sie Mitblick ohne https über eine Netzwerkadresse wie `http://192.168.1.20:8090`, geht alles außer dem Aufnehmen.
+
 ## Grenzen
 
 - Die Oberfläche gibt es nur auf Deutsch.

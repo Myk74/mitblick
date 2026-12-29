@@ -69,7 +69,7 @@ export function home(state, refresh, { topics, files }) {
     h("div.field", h("span", "Unterlagen für dieses Gespräch"), fileList, h("div.row", addFiles(null, (added) => { added.forEach((f) => { files.push(f); chosen.add(f.id); }); paintFiles(); }))),
     field("Live übersetzen", language, "Jede Zeile erscheint zusätzlich in dieser Sprache.")));
   const videoChoice = keepOnline.querySelector("[value=video]");
-  const start = h("button.main", { disabled: s.status !== "ready" }, "Meeting starten");
+  const start = h("button.main", "Meeting starten");
   const help = h("p.small.muted");
   const explain = (mode) => {
     const online = mode === "online";
@@ -122,15 +122,31 @@ export function home(state, refresh, { topics, files }) {
   } });
   const pick = h("button", { type: "button", onclick: () => file.click() }, "Datei auswählen");
 
-  const speech = s.status === "ready" ? null : s.status === "failed"
+  const bad = !canRecord();
+  const progress = h("progress", { max: 1 });
+  const notice = (s) => s.status === "ready" ? null : s.status === "failed"
     ? h("div.note.bad", h("p", `Die Spracherkennung konnte nicht geladen werden: ${s.error}`), h("button", { onclick: doing(async () => { await api("POST", "/speech/retry"); refresh(); }) }, "Erneut versuchen"))
-    : h("div.note", h("p", s.status === "downloading" ? "Die Spracherkennung wird einmalig geladen (rund 500 MB). Danach kann es losgehen." : "Die Spracherkennung startet …"), h("progress", { max: 1, value: s.progress }));
+    : h("div.note", h("p", s.status === "downloading" ? "Die Spracherkennung wird einmalig geladen (rund 500 MB). Danach kann es losgehen." : "Die Spracherkennung startet …"), progress);
+  const speech = h("div", { hidden: true });
+  let last = "";
+  /** Follows the loading of the speech model without touching what is being filled in. */
+  const follow = (s) => {
+    progress.value = s.progress ?? 0;
+    if (s.status === last) return;
+    last = s.status;
+    start.disabled = bad || s.status !== "ready";
+    speech.replaceChildren(...[notice(s)].filter(Boolean));
+    speech.hidden = !speech.children.length;
+  };
+  follow(s);
 
-  return h("div.page",
+  const el = h("div.page",
     h("h1", "Neues Meeting"),
-    !canRecord() && h("p.note.bad", "Hier kann nicht aufgenommen werden. Öffnen Sie Mitblick in Chrome oder Edge über http://localhost oder über https."),
+    bad && h("p.note.bad", window.isSecureContext ? "Dieser Browser kann nicht aufnehmen. Öffnen Sie Mitblick in Chrome oder Edge." : `Über diese Adresse (${location.origin}) erlaubt der Browser keine Aufnahme. Dafür muss Mitblick über https geöffnet werden, auf dem eigenen PC geht auch http://localhost. Fertige Aufnahmen auswerten geht auch hier.`),
     speech, form,
     h("section.box", h("div", h("h2", "Fertige Aufnahme auswerten"), h("p.muted", "Zum Beispiel eine Aufzeichnung aus Teams oder Zoom. Mitblick schreibt den Ton mit.")), h("div.row", pick, file), bar));
+  el.follow = follow;
+  return el;
 }
 
 // ── Shared pieces ─────────────────────────────────────────────────────────────────────────────────
@@ -522,7 +538,7 @@ function aiSettings(s, refresh) {
 
 const secret = (fresh) => h("input", { type: "password", autocomplete: fresh ? "new-password" : "current-password", required: true, minLength: fresh ? 10 : 0, maxLength: 500 });
 const userName = () => h("input", { autocomplete: "username", required: true, maxLength: 60, autocapitalize: "none", spellcheck: false });
-const enter = async (path, body) => { await api("POST", path, body); location.reload(); };
+const enter = async (path, body) => { await api("POST", path, body); dispatchEvent(new Event("signedin")); };
 const LENGTH = "Mindestens 10 Zeichen.";
 
 export function login() {
@@ -552,7 +568,7 @@ function passwordForm(done) {
     h("h2", "Passwort ändern"), field("Bisheriges Passwort", old), field("Neues Passwort", fresh, `${LENGTH} Andere Geräte werden dabei abgemeldet.`), h("div.row", h("button.main", "Passwort ändern")));
 }
 
-export const firstPassword = () => h("div.page.door", h("h1", "Willkommen bei Mitblick"), h("p", "Sie haben ein vorläufiges Passwort bekommen. Legen Sie jetzt ein eigenes fest, das nur Sie kennen."), passwordForm(() => location.reload()));
+export const firstPassword = () => h("div.page.door", h("h1", "Willkommen bei Mitblick"), h("p", "Sie haben ein vorläufiges Passwort bekommen. Legen Sie jetzt ein eigenes fest, das nur Sie kennen."), passwordForm(() => dispatchEvent(new Event("signedin"))));
 
 export function account(user, users, refresh) {
   return h("div.page", h("header", back(), h("h1", "Konto"), h("p.muted", `Angemeldet als ${user.name}${user.admin ? " (Administrator)" : ""}`)),

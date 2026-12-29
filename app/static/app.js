@@ -14,15 +14,32 @@ const tabs = {};
 const account = h("div.account");
 const search = h("input", { type: "search", placeholder: "Suchen", "aria-label": "Meetings durchsuchen", oninput: () => { clearTimeout(search.wait); search.wait = setTimeout(list, 250); } });
 const nav = h("nav", { "aria-label": "Meetings" });
-side.append(h("header", h("a.brand", { href: "#/" }, h("img", { src: "icon.svg", alt: "" }), "Mitblick"), h("button.main", { onclick: () => (location.hash = "/") }, "Neues Meeting"), search), nav,
+const brand = () => h("a.brand", { href: "#/" }, h("img", { src: "icon.svg", alt: "" }), "Mitblick");
+side.append(h("header", brand(), h("button.main", { onclick: () => (location.hash = "/") }, "Neues Meeting"), search), nav,
   h("footer", [["fragen", "Alle Meetings fragen"], ["themen", "Themen und Unterlagen"], ["aufgaben", "Aufgaben"], ["statistik", "Statistik"], ["einstellungen", "Einstellungen"]].map(([to, text]) => h("a", { href: `#/${to}` }, text)), account));
+
+
+// On a phone the list is a drawer behind the menu button.
+const opener = h("button", { "aria-expanded": "false", "aria-controls": "side", onclick: () => menu(!document.body.classList.contains("menu")) }, "Menü");
+const shade = h("div.shade", { onclick: () => menu(false) });
+document.getElementById("top").append(brand(), opener);
+document.body.append(shade);
+function menu(open) {
+  document.body.classList.toggle("menu", open);
+  opener.setAttribute("aria-expanded", open);
+  opener.textContent = open ? "Schließen" : "Menü";
+}
+side.addEventListener("click", (e) => { if (e.target.closest("a, header button")) menu(false); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("menu")) { menu(false); opener.focus(); } });
 
 function paintAccount(user) {
   account.replaceChildren(h("a.name", { href: "#/konto", title: `Konto von ${user.name}` }, user.name), h("button.plain.small", { onclick: doing(async () => {
     if (current) throw new Error("Bitte beenden Sie zuerst das laufende Meeting.");
     await api("POST", "/logout");
-    location.hash = "/";
-    location.reload();
+    nav.replaceChildren();
+    search.value = "";
+    history.replaceState(null, "", "#/");
+    show();
   }) }, "Abmelden"));
 }
 
@@ -58,10 +75,14 @@ async function show(fresh = true, polled = false) {
   const [, page, id] = location.hash.split("/");
   try {
     state = await api("GET", "/state");
+    if (mine !== turn) return;
     side.hidden = !state.user || state.user.must_change;
-    if (state.setup) return main.replaceChildren(pages.setup(state));
-    if (state.login) return main.replaceChildren(pages.login());
-    if (state.user.must_change) return main.replaceChildren(pages.firstPassword());
+    if (side.hidden) {
+      menu(false);
+      shown?.close?.();
+      shown = null;
+      return main.replaceChildren(state.setup ? pages.setup(state) : state.login ? pages.login() : pages.firstPassword());
+    }
     paintAccount(state.user);
     let el;
     let again = 0;
@@ -82,7 +103,7 @@ async function show(fresh = true, polled = false) {
     else if (page === "konto") el = pages.account(state.user, state.user.admin ? await api("GET", "/users") : null, refresh);
     else {
       el = pages.home(state, refresh, { topics: await api("GET", "/topics"), files: await api("GET", "/files") });
-      if (["loading", "downloading"].includes(state.speech.status)) again = 1500;
+      timer = setTimeout(follow, 1500, el);
     }
     if (mine !== turn) return;
     shown?.close?.();
@@ -95,7 +116,6 @@ async function show(fresh = true, polled = false) {
       if (fresh) main.focus({ preventScroll: true });
       main.scrollTop = fresh ? 0 : top;
     } else again ||= 1500;
-    document.body.classList.toggle("home", !page);
     light();
     if (again) timer = setTimeout(() => show(false, true), again);
   } catch (err) {
@@ -105,11 +125,21 @@ async function show(fresh = true, polled = false) {
     timer = setTimeout(() => show(false, true), 5000);
   }
 }
+/** While the speech model is being loaded only its message changes, not the page. */
+async function follow(el) {
+  if (shown !== el) return;
+  const now = await api("GET", "/state").catch(() => null);
+  if (shown !== el) return;
+  if (now?.speech) el.follow((state = now).speech);
+  if (!now || ["loading", "downloading"].includes(now.speech?.status)) timer = setTimeout(follow, 1500, el);
+}
 function refresh() {
   list();
   show(false);
 }
 
-addEventListener("hashchange", () => show());
+addEventListener("hashchange", () => { menu(false); show(); });
+addEventListener("signedin", () => show().then(list));
+addEventListener("signedout", () => { if (!side.hidden) show(); });
 side.hidden = true; // until it is known who is here
 show().then(list);

@@ -35,7 +35,7 @@ export async function api(method, path, body, options = {}) {
   }
   const data = await r.json().catch(() => null);
   if (r.ok) return data;
-  if (r.status === 401 && path !== "/login") location.reload();
+  if (r.status === 401 && path !== "/login") dispatchEvent(new Event("signedout")); // the page then asks to sign in, without loading anew
   throw new ApiError(typeof data?.detail === "string" ? data.detail : `Das hat nicht geklappt (${r.status}).`, r.status);
 }
 
