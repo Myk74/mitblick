@@ -1,3 +1,4 @@
+import { icon } from "./icons.js";
 import { api, clock, doing, h, markdown, size, speaker, toast, when } from "./ui.js";
 import { canRecord, canShare, current, startMeeting } from "./recorder.js";
 
@@ -47,16 +48,87 @@ function choices(name, legend, value, options, onchange) {
 
 // ── Start ─────────────────────────────────────────────────────────────────────────────────────────
 
+// Decorative sound wave. The live status is shown separately.
+function wave() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 600 100");
+  svg.setAttribute("class", "wave");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  let d = "";
+  for (let x = 0; x <= 600; x += 6) {
+    const peak = (center, width) => Math.exp(-(((x - center) / width) ** 2));
+    const scale = 0.62 + 0.23 * Math.cos(x * 1.4) + 0.15 * Math.sin(x * 4);
+    const y = 1 + scale * (19 * peak(105, 28) + 39 * peak(198, 29) + 49 * peak(287, 36) + 32 * peak(364, 24) + 17 * peak(466, 40));
+    d += `M${x} ${(50-y).toFixed(1)}V${(50+y).toFixed(1)}`;
+  }
+  path.setAttribute("d", d);
+  svg.append(path);
+  return svg;
+}
+
+const cardTitle = (symbol, text) => h("h2.card-title", h("span.symbol", icon(symbol, 21)), text);
+const aiToggle = (input, text) => h("label.ai-toggle", icon("sparkle", 17), h("span", text), input);
+
+function upload(state, refresh) {
+  const useAi = h("input.switch", { type: "checkbox", checked: state.ai });
+  const bar = h("progress", { max: 1, hidden: true, "aria-label": "Upload" });
+  const file = h("input", { type: "file", accept: "audio/*,video/*,.mkv", hidden: true, onchange: () => {
+    choose(file.files[0]);
+    file.value = "";
+  } });
+  const label = h("b", "Datei hier ablegen");
+  const description = h("span.small.muted", "Audio oder Video");
+  const pick = h("span.pick", "Datei auswählen");
+  const drop = h("button.drop", { type: "button", onclick: () => file.click() },
+    h("span.upload-icon", icon("upload", 28)), label, description, pick);
+  let selected;
+  function choose(f) {
+    if (!f || drop.disabled) return;
+    selected = f;
+    label.textContent = f.name;
+    description.textContent = f.size < 1e6 ? Math.ceil(f.size / 1000) + " KB" : size(f.size);
+    pick.textContent = "Andere Datei wählen";
+    send.hidden = false;
+  }
+  drop.ondragover = (e) => { e.preventDefault(); if (!drop.disabled) drop.classList.add("drag"); };
+  drop.ondragleave = () => drop.classList.remove("drag");
+  drop.ondrop = (e) => {
+    e.preventDefault();
+    drop.classList.remove("drag");
+    if (e.dataTransfer.files.length !== 1) return toast("Bitte wählen Sie eine einzelne Datei.", true);
+    choose(e.dataTransfer.files[0]);
+  };
+  const send = h("button.main", { hidden: true, onclick: () => {
+    const x = new XMLHttpRequest();
+    x.open("POST", `/api/upload?name=${encodeURIComponent(selected.name)}&use_ai=${useAi.checked}`);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) bar.value = e.loaded / e.total; };
+    x.onloadend = () => {
+      bar.hidden = true;
+      drop.disabled = send.disabled = useAi.disabled = false;
+      let data;
+      try { data = JSON.parse(x.responseText); } catch { /* no answer */ }
+      if (x.status !== 200 || !data?.id) return toast(typeof data?.detail === "string" ? data.detail : "Die Datei konnte nicht hochgeladen werden.", true);
+      if (send.isConnected) go(`/meeting/${data.id}`);
+      else refresh();
+    };
+    bar.value = 0;
+    bar.hidden = false;
+    drop.disabled = send.disabled = useAi.disabled = true;
+    x.send(selected);
+  } }, icon("wave"), "Transkribieren");
+  return h("section.box.upload", cardTitle("upload", "Datei hochladen"), drop, file,
+    state.ai && aiToggle(useAi, "KI-Protokoll erstellen"), state.ai && h("p.small.muted", "Bei aktivierter KI wird das Transkript an den KI-Dienst gesendet."), send, bar);
+}
+
 export function home(state, refresh, { topics, files }) {
-  const s = state.speech;
-  const picked = (name) => form.elements[name].value;
-  const keepOnline = choices("keep", "Aufnahme speichern", "video", [["video", "Video mit Ton", "Bildschirm und alle Stimmen, bis zu 0,7 GB pro Stunde"], ["audio", "Nur Ton", "Etwa 45 MB pro Stunde"], ["none", "Keine", "Nur das Transkript bleibt"]]);
-  const title = h("input", { maxLength: 200, placeholder: "Zum Beispiel: Wochentermin Projekt" });
-  const useAi = h("input", { type: "checkbox", checked: state.ai, disabled: !state.ai });
+  const title = h("input", { maxLength: 200, placeholder: "z. B. Wöchentliches Teammeeting" });
+  const useAi = h("input.switch", { type: "checkbox", checked: state.ai });
   const kind = select("allgemein", KINDS);
   const topic = select("", topicOptions(topics), { onchange: () => paintFiles() });
   const language = languages("", "Nicht übersetzen", { disabled: !state.ai });
-  const prep = h("textarea", { rows: 4, maxLength: 20000, placeholder: "Ziel des Gesprächs, eigene Punkte, Fragen, wer teilnimmt" });
+  useAi.onchange = () => { language.disabled = !useAi.checked; };
+  const prep = h("textarea", { rows: 4, maxLength: 20000, placeholder: "Ziele, Fragen oder Teilnehmende" });
   const chosen = new Set();
   const fileList = h("div.field");
   const paintFiles = () => fileList.replaceChildren(...files.map((f) => {
@@ -64,88 +136,76 @@ export function home(state, refresh, { topics, files }) {
     return check(h("input", { type: "checkbox", checked: own || chosen.has(f.id), disabled: own, onchange: (e) => (e.target.checked ? chosen.add(f.id) : chosen.delete(f.id)) }), f.name, own ? "Gehört zum Thema und ist immer dabei" : null);
   }));
   paintFiles();
-  const prepare = h("details", h("summary", "Vorbereitung, Unterlagen und Übersetzung"), h("div.inner",
+  const prepare = h("details", h("summary", icon("sliders", 17), "Weitere Optionen", icon("down", 16)), h("div.inner",
+    h("div.pair", field("Art des Gesprächs", kind), field("Thema", topic)),
     field("Vorbereitung", prep, "Die KI richtet Hinweise und Protokoll danach aus."),
-    h("div.field", h("span", "Unterlagen für dieses Gespräch"), fileList, h("div.row", addFiles(null, (added) => { added.forEach((f) => { files.push(f); chosen.add(f.id); }); paintFiles(); }))),
-    field("Live übersetzen", language, "Jede Zeile erscheint zusätzlich in dieser Sprache.")));
-  const videoChoice = keepOnline.querySelector("[value=video]");
-  const start = h("button.main", "Meeting starten");
+    h("div.field", h("span", "Unterlagen"), fileList, h("div.row", addFiles(null, (added) => { added.forEach((f) => { files.push(f); chosen.add(f.id); }); paintFiles(); }))),
+    state.ai && field("Live übersetzen", language, "Bei aktivierter KI erscheint jede Zeile zusätzlich in dieser Sprache.")));
+
+  const keep = select("video", [["video", "Video mit Ton (bis zu 0,7 GB/h)"], ["audio", "Nur Ton (ca. 45 MB/h)"], ["none", "Nur Transkript"]]);
+  const start = h("button.main.start", icon("mic", 20), "Meeting starten");
   const help = h("p.small.muted");
+  let onlineKeep = "video";
   const explain = (mode) => {
     const online = mode === "online";
-    videoChoice.closest("label").hidden = !online;
-    if (!online && videoChoice.checked) keepOnline.querySelector("[value=audio]").checked = true;
+    if (!online) onlineKeep = keep.value;
+    keep.options[0].hidden = keep.options[0].disabled = !online;
+    keep.value = online ? onlineKeep : keep.value === "video" ? "audio" : keep.value;
     help.textContent = online
-      ? "Im nächsten Schritt fragt der Browser, was geteilt wird. Wählen Sie den ganzen Bildschirm oder den Tab mit dem Meeting und schalten Sie dort den Ton ein. Sonst fehlen die anderen."
-      : "Das Mikrofon nimmt alle im Raum auf. Legen Sie das Gerät in die Mitte.";
+      ? "Teilen Sie beim Start den Bildschirm oder Meeting-Tab mit Ton."
+      : "Das Mikrofon nimmt alle im Raum auf. Platzieren Sie es in der Mitte.";
   };
-  const form = h("form.box", { onsubmit: doing(async () => {
-    const m = await startMeeting({ title: title.value, mode: picked("mode"), keep: picked("keep"), useAi: useAi.checked, kind: kind.value, topic_id: Number(topic.value) || null, prep: prep.value, file_ids: [...chosen], translate_to: useAi.checked ? language.value : "" });
-    if (picked("mode") === "online" && !m.hasSound) toast("Der Ton der anderen wird nicht geteilt. Beenden Sie das Meeting und starten Sie neu mit eingeschaltetem Ton.", true);
-    go(`/meeting/${m.meeting.id}`);
-  }) },
-    field("Titel", title, "Leer lassen, dann schlägt die KI einen vor."),
-    h("div.pair", field("Art des Gesprächs", kind), field("Thema", topic)),
-    choices("mode", "Gespräch", "online", [["online", "Online-Meeting", "Teams, Zoom, Meet und andere"], ["room", "Vor Ort", "Alle sitzen im selben Raum"]], explain),
-    keepOnline, prepare,
-    check(useAi, "KI-Hinweise und Protokoll", state.ai ? "Das Transkript geht dafür an die eingerichtete KI." : "Dafür muss ein Administrator unter „Einstellungen“ eine KI einrichten."),
-    help,
-    h("p.note", "Sagen Sie vor dem Start allen Bescheid und holen Sie ihr Einverständnis ein."),
-    h("div.row", start));
-  explain("online");
-  if (!canShare()) {
-    form.querySelector("[value=online]").disabled = true;
-    form.querySelector("[value=room]").checked = true;
-    explain("room");
-  }
-
-  const bar = h("progress", { max: 1, value: 0, hidden: true });
-  const file = h("input", { type: "file", accept: "audio/*,video/*,.mkv", hidden: true, onchange: () => {
-    const f = file.files[0];
-    file.value = "";
-    if (!f) return;
-    const x = new XMLHttpRequest();
-    x.open("POST", `/api/upload?name=${encodeURIComponent(f.name)}&use_ai=${useAi.checked}`);
-    x.upload.onprogress = (e) => (bar.value = e.loaded / e.total);
-    x.onloadend = () => {
-      bar.hidden = true;
-      pick.disabled = false;
-      let data = null;
-      try { data = JSON.parse(x.responseText); } catch { /* no answer */ }
-      if (x.status !== 200) return toast(typeof data?.detail === "string" ? data.detail : "Die Datei konnte nicht hochgeladen werden.", true);
-      refresh();
-      go(`/meeting/${data.id}`);
-    };
-    bar.hidden = false;
-    pick.disabled = true;
-    x.send(f);
-  } });
-  const pick = h("button", { type: "button", onclick: () => file.click() }, "Datei auswählen");
-
+  const modes = choices("mode", "Gesprächsart", "online", [["online", "Online-Meeting", "Teams, Zoom, Meet …"], ["room", "Vor Ort", "Im selben Raum"]], explain);
+  for (const option of modes.querySelectorAll("label")) option.prepend(icon(option.querySelector("input").value, 22));
+  const status = h("span.status", { role: "status" });
   const bad = !canRecord();
-  const progress = h("progress", { max: 1 });
-  const notice = (s) => s.status === "ready" ? null : s.status === "failed"
-    ? h("div.note.bad", h("p", `Die Spracherkennung konnte nicht geladen werden: ${s.error}`), h("button", { onclick: doing(async () => { await api("POST", "/speech/retry"); refresh(); }) }, "Erneut versuchen"))
-    : h("div.note", h("p", s.status === "downloading" ? "Die Spracherkennung wird einmalig geladen (rund 500 MB). Danach kann es losgehen." : "Die Spracherkennung startet …"), progress);
   const speech = h("div", { hidden: true });
-  let last = "";
-  /** Follows the loading of the speech model without touching what is being filled in. */
-  const follow = (s) => {
+  const progress = h("progress", { max: 1, "aria-label": "Spracherkennung laden" });
+  let starting = false;
+  const form = h("form.box.record", { onsubmit: doing(async () => {
+    starting = true;
+    try {
+      const mode = form.elements.mode.value;
+      const m = await startMeeting({ title: title.value, mode, keep: keep.value, useAi: useAi.checked, kind: kind.value, topic_id: Number(topic.value) || null, prep: prep.value, file_ids: [...chosen], translate_to: useAi.checked ? language.value : "" });
+      if (mode === "online" && !m.hasSound) toast("Der Ton der anderen wird nicht geteilt. Beenden Sie das Meeting und starten Sie neu mit eingeschaltetem Ton.", true);
+      go(`/meeting/${m.meeting.id}`);
+    } finally { starting = false; }
+  }) },
+    h("div.card-head", cardTitle("mic", "Live-Aufnahme"), status),
+    speech,
+    bad && h("p.note.bad", window.isSecureContext ? "Dieser Browser kann nicht aufnehmen. Öffnen Sie Mitblick in Chrome oder Edge." : "Aufnehmen ist nur über HTTPS oder localhost möglich. Sie können hier eine Datei hochladen."),
+    field(["Meeting-Titel ", h("span.optional", "(optional)")], title),
+    h("div.field", modes, help),
+    field("Aufnahme speichern", keep), prepare,
+    state.ai && h("div.field", aiToggle(useAi, "KI-Hinweise und Protokoll"), h("p.small.muted", "Bei aktivierter KI wird das Transkript an den KI-Dienst gesendet.")),
+    h("div.field", start, h("p.consent", icon("shield", 16), "Holen Sie vor der Aufnahme das Einverständnis aller Beteiligten ein.")));
+  if (!canShare()) {
+    modes.querySelector("[value=online]").disabled = true;
+    modes.querySelector("[value=room]").checked = true;
+  }
+  explain(form.elements.mode.value);
+  const uploader = upload(state, refresh);
+  const el = h("div.page.home",
+    h("header.panorama", wave(), h("h1", "Neues Meeting"), h("p", "Live transkribieren oder eine Aufnahme hochladen."),
+      h("button.upload-jump", { onclick: () => { uploader.querySelector(".drop").focus({ preventScroll: true }); uploader.scrollIntoView({ block: "center" }); } }, icon("upload", 16), "Datei hochladen")),
+    h("div.workspace", current ? h("section.box", cardTitle("mic", "Aufnahme läuft"), h("a", { href: "#/meeting/" + current.meeting.id }, "Zurück zum laufenden Meeting")) : form,
+      h("div.extras", uploader,
+        h("div.privacy", icon("lock", 18), h("div", h("b", "Lokale Spracherkennung"), h("p.small.muted", "Mitblick transkribiert direkt auf Ihrem Server."))),
+        !state.ai && h("div.privacy", icon("sparkle", 18), h("div", h("b", "KI-Funktionen"), h("p.small.muted", state.user.admin ? ["Aktivieren Sie Hinweise und Protokolle in den ", h("a", { href: "#/einstellungen" }, "Einstellungen"), "."] : "Ein Administrator kann Hinweise und Protokolle aktivieren."))))));
+  el.follow = (s) => {
     progress.value = s.progress ?? 0;
-    if (s.status === last) return;
-    last = s.status;
-    start.disabled = bad || s.status !== "ready";
-    speech.replaceChildren(...[notice(s)].filter(Boolean));
-    speech.hidden = !speech.children.length;
+    if (status.dataset.state === s.status) return;
+    status.dataset.state = s.status;
+    const ready = s.status === "ready";
+    status.hidden = bad;
+    status.textContent = ready ? "Bereit" : s.status === "failed" ? "Nicht bereit" : "Lädt …";
+    start.disabled = starting || bad || !ready;
+    speech.hidden = ready;
+    if (!ready) speech.replaceChildren(s.status === "failed"
+      ? h("div.note.bad", h("p", `Spracherkennung konnte nicht geladen werden. ${s.error}`), h("button", { type: "button", onclick: doing(async () => { await api("POST", "/speech/retry"); el.follow({ status: "loading" }); refresh(); }) }, "Erneut versuchen"))
+      : h("div.note", h("p", s.status === "downloading" ? "Die Spracherkennung wird einmalig geladen (rund 500 MB)." : "Die Spracherkennung startet …"), progress));
   };
-  follow(s);
-
-  const el = h("div.page",
-    h("h1", "Neues Meeting"),
-    bad && h("p.note.bad", window.isSecureContext ? "Dieser Browser kann nicht aufnehmen. Öffnen Sie Mitblick in Chrome oder Edge." : `Über diese Adresse (${location.origin}) erlaubt der Browser keine Aufnahme. Dafür muss Mitblick über https geöffnet werden, auf dem eigenen PC geht auch http://localhost. Fertige Aufnahmen auswerten geht auch hier.`),
-    speech, form,
-    h("section.box", h("div", h("h2", "Fertige Aufnahme auswerten"), h("p.muted", "Zum Beispiel eine Aufzeichnung aus Teams oder Zoom. Mitblick schreibt den Ton mit.")), h("div.row", pick, file), bar));
-  el.follow = follow;
+  el.follow(state.speech);
   return el;
 }
 
@@ -228,7 +288,7 @@ export function live(data, state, onEnd) {
   let names = data.names;
   const lines = h("ol.lines", { "aria-label": "Transkript" });
   const empty = h("p.muted", "Mitblick hört zu. Der erste Satz erscheint nach der ersten Sprechpause.");
-  const left = h("section.col", empty, lines);
+  const left = h("section.col", cardTitle("wave", "Live-Transkript"), empty, lines);
   const addLine = (l) => {
     if (seen.has(l.id)) return;
     seen.add(l.id);
@@ -247,7 +307,8 @@ export function live(data, state, onEnd) {
     const at = lines.querySelector(`[data-id="${d.id}"] .translation`);
     if (at) { at.textContent = d.text; at.hidden = false; }
   });
-  const translate = m.meeting.use_ai && state.ai && languages(data.meeting.translate_to, "Übersetzen: aus", { "aria-label": "Live-Übersetzung", onchange: doing(async () => {
+  const automatic = Boolean(m.meeting.use_ai && state.ai);
+  const translate = automatic && languages(data.meeting.translate_to, "Übersetzen: aus", { "aria-label": "Live-Übersetzung", onchange: doing(async () => {
     await api("POST", `/meetings/${m.meeting.id}/translate`, { language: translate.value });
     lines.querySelectorAll(".translation").forEach((t) => (t.hidden = true));
   }) });
@@ -285,8 +346,8 @@ export function live(data, state, onEnd) {
   const mute = h("button", { "aria-pressed": m.muted, onclick: () => {
     m.mute(!m.muted);
     mute.setAttribute("aria-pressed", m.muted);
-    mute.textContent = m.muted ? "Mikrofon ist stumm" : "Mikrofon stummschalten";
-  } }, m.muted ? "Mikrofon ist stumm" : "Mikrofon stummschalten");
+    mute.replaceChildren(icon(m.muted ? "muted" : "mic"), m.muted ? "Mikrofon einschalten" : "Stummschalten");
+  } }, icon(m.muted ? "muted" : "mic"), m.muted ? "Mikrofon einschalten" : "Stummschalten");
   const stop = h("button.stop", { onclick: doing(async () => {
     stop.textContent = "Wird gespeichert …";
     await m.end();
@@ -294,14 +355,23 @@ export function live(data, state, onEnd) {
   }) }, "Beenden");
   on("shareended", () => { toast("Das Teilen ist beendet. Das Meeting wird abgeschlossen."); if (!stop.disabled) stop.click(); });
 
+  const markRow = (n) => h("li", h("time.num", clock(n.at_ms)), h("span", n.text));
+  const marks = h("ul.tasks.marks", data.notes.filter(n => n.kind === "mark").reverse().map(markRow));
+  const noMarks = h("p.small.muted", { hidden: marks.children.length > 0 }, "Markieren Sie wichtige Stellen mit „Lesezeichen“.");
+  const bookmark = h("button", { onclick: doing(async () => {
+    const n = await api("POST", `/meetings/${m.meeting.id}/marks`, { at_ms: m.now() });
+    marks.prepend(markRow(n));
+    noMarks.hidden = true;
+    toast("Lesezeichen gesetzt.");
+  }) }, icon("mark", 16), "Lesezeichen");
   const el = h("div.live",
     h("header.bar", h("span.dot"), h("h1.grow", { title: m.meeting.title }, m.meeting.title), time, translate, mute,
-      h("button", { onclick: doing(async () => { await api("POST", `/meetings/${m.meeting.id}/marks`, { at_ms: m.now() }); toast("Lesezeichen gesetzt."); }) }, "Lesezeichen"),
-      stop),
+      bookmark, stop),
     h("div.cols", left, h("section.col", offline, preview,
-      h("div.row", h("h2.grow", "Hinweise"), m.meeting.use_ai && state.ai && h("button.small", { onclick: () => m.send("hint") }, "Jetzt Hinweis")), noHints, hints,
-      h("h2", "Fragen"), list, peopleHead, people)),
-    h("footer.ask", form, preview && state.ai && check(picture, "Bild vom geteilten Bildschirm mitschicken", "Geht an die KI. Das Modell muss Bilder verstehen.")));
+      state.ai && [h("div.row", h("h2.grow", "Hinweise"), automatic && h("button.small", { onclick: () => m.send("hint") }, "Jetzt Hinweis")), noHints, hints,
+        h("h2", "Fragen"), list],
+      cardTitle("mark", "Lesezeichen"), noMarks, marks, peopleHead, people)),
+    state.ai && h("footer.ask", form, preview && check(picture, "Bild vom geteilten Bildschirm mitschicken", "Geht an die KI. Das Modell muss Bilder verstehen.")));
   el.close = () => { off.abort(); clearInterval(tick); if (preview) preview.srcObject = null; };
   requestAnimationFrame(() => (left.scrollTop = left.scrollHeight));
   return el;
@@ -313,7 +383,7 @@ export function detail(data, state, refresh, tabs, topics) {
   const m = data.meeting;
   const base = `/meetings/${m.id}`;
   const title = h("input.title-input", { value: m.title, maxLength: 200, "aria-label": "Titel", onchange: doing(async () => { await api("PATCH", base, { title: title.value || m.title }); refresh(); }) });
-  const head = h("header", back(), title, h("p.muted", `${when(m.started_at)} · ${clock(m.duration_ms)}`), m.status !== "live" && h("div.row.sorts",
+  const head = h("header.meeting-head", h("div", back(), title, h("p.muted", `${when(m.started_at)} · ${clock(m.duration_ms)}`)), m.status !== "live" && h("div.row.sorts",
     select(m.kind, KINDS, { "aria-label": "Art des Gesprächs", onchange: doing(async (e) => { await api("PATCH", base, { kind: e.target.value }); }) }),
     select(m.topic_id ?? "", topicOptions(topics), { "aria-label": "Thema", onchange: doing(async (e) => { await api("PATCH", base, { topic_id: Number(e.target.value) || null }); toast("Thema gespeichert."); }) })));
 
@@ -337,6 +407,18 @@ export function detail(data, state, refresh, tabs, topics) {
     ? h("label.line.editing", h("time", clock(l.at_ms)), h("span.who", speaker(l.speaker, data.names)), h("textarea", { value: l.text, rows: Math.ceil(l.text.length / 45), maxLength: 5000, onchange: doing(async (e) => { if (e.target.value.trim()) await api("PATCH", `/lines/${l.id}`, { text: e.target.value }); }) }))
     : h(`${player ? "button" : "div"}.line.${voiceClass(l.speaker)}`, { onclick: player ? () => seek(l.at_ms) : null }, lineParts(l, data.names))));
   const script = h("div.scroll", h("ol.lines", items), !items.length && h("p.muted", busy ? "Das Transkript entsteht gerade." : "Es wurde nichts Gesprochenes erkannt."));
+  const count = h("span.small.muted", { role: "status" });
+  const filter = h("input", { type: "search", placeholder: "Im Transkript suchen", "aria-label": "Im Transkript suchen", oninput: () => {
+    const query = filter.value.trim().toLocaleLowerCase("de");
+    let hits = 0;
+    items.forEach((item, index) => {
+      const l = data.lines[index];
+      item.hidden = !!query && ![l.text, l.translation, speaker(l.speaker, data.names)].some(value => value?.toLocaleLowerCase("de").includes(query));
+      if (!item.hidden) hits++;
+    });
+    count.textContent = query ? (hits === 1 ? "1 Treffer" : hits + " Treffer") : "";
+    script.scrollTop = 0;
+  } });
   if (player) {
     let lit = null;
     player.addEventListener("timeupdate", () => {
@@ -347,7 +429,7 @@ export function detail(data, state, refresh, tabs, topics) {
       lit?.removeAttribute("aria-current");
       next?.setAttribute("aria-current", "true");
       lit = next;
-      if (next && !player.paused) script.scrollTop = next.offsetTop - script.offsetTop - script.clientHeight / 3;
+      if (next && !player.paused && !filter.value.trim()) script.scrollTop = next.offsetTop - script.offsetTop - script.clientHeight / 3;
     });
     player.addEventListener("error", () => player.replaceWith(h("p.note", "Der Browser kann dieses Format nicht abspielen. Laden Sie die Aufnahme herunter und öffnen Sie sie in einem anderen Player.")));
   }
@@ -355,6 +437,7 @@ export function detail(data, state, refresh, tabs, topics) {
   const locked = busy || data.busy || !state.ai || !data.lines.length;
   const people = voices(m.id, data.lines, data.names, refresh);
   const tools = !busy && data.lines.length > 0 && h("div.row",
+    !tabs.edit && [h("div.search", icon("search", 17), filter), count],
     h("button", { "aria-pressed": Boolean(tabs.edit), onclick: () => { tabs.edit = !tabs.edit; refresh(); } }, tabs.edit ? "Bearbeiten beenden" : "Transkript bearbeiten"),
     state.ai && languages(m.translate_to, "Nicht übersetzt", { disabled: locked, "aria-label": "Transkript übersetzen", onchange: doing(async (e) => { await api("POST", `${base}/translate`, { language: e.target.value }); refresh(); }) }));
   const { list, form } = chat(m.id, data.notes, state);
@@ -390,12 +473,12 @@ export function detail(data, state, refresh, tabs, topics) {
     go("/");
     refresh();
   }) }, "Löschen");
-  const link = (href, text) => h("button", { onclick: () => h("a", { href, download: "" }).click() }, text);
+  const link = (href, text) => h("button.plain", { onclick: () => h("a", { href, download: "" }).click() }, icon("upload", 15), text);
   const note = m.status === "transcribing" ? h("div.note", h("p", "Die Aufnahme wird mitgeschrieben …"), h("progress", { max: 1, value: m.progress })) : busy ? h("p.note", "Das Meeting wird fertiggestellt …") : data.busy ? h("p.note", "Die KI arbeitet noch an diesem Meeting …") : m.error ? h("p.note.bad", m.error) : null;
   return h("div.page.wide", head,
-    h("div.row", link(`/api${base}/export`, "Als Markdown speichern"), player && link(`/api${base}/media?download=true`, m.media_kind === "video" ? "Video herunterladen" : "Ton herunterladen"), erase),
-    note, tools,
-    m.media_kind === "video" && player ? h("div.watch", player, script) : h("div.watch.solo", player, script),
+    h("div.row.exports", link(`/api${base}/export`, "Als Markdown speichern"), player && link(`/api${base}/media?download=true`, m.media_kind === "video" ? "Video herunterladen" : "Ton herunterladen"), erase),
+    note, h("div.card-head", cardTitle("wave", "Transkript"), tools),
+    m.media_kind === "video" && player ? h("div.watch.box", player, script) : h("div.watch.solo.box", player, script),
     h("section.box", bar, panel));
 }
 
@@ -537,28 +620,51 @@ function aiSettings(s, refresh) {
 // ── Accounts ──────────────────────────────────────────────────────────────────────────────────────
 
 const secret = (fresh) => h("input", { type: "password", autocomplete: fresh ? "new-password" : "current-password", required: true, minLength: fresh ? 10 : 0, maxLength: 500 });
-const userName = () => h("input", { autocomplete: "username", required: true, maxLength: 60, autocapitalize: "none", spellcheck: false });
+const userName = () => h("input", { type: "text", autocomplete: "username", required: true, maxLength: 60, autocapitalize: "none", spellcheck: false });
 const enter = async (path, body) => { await api("POST", path, body); dispatchEvent(new Event("signedin")); };
 const LENGTH = "Mindestens 10 Zeichen.";
+
+function door(heading, intro, content) {
+  return h("div.door",
+    h("section.entry",
+      h("div.brand", h("img", { src: "icon.svg", alt: "" }), "Mitblick"),
+      h("div.credentials", h("header", h("h1", heading), h("p.muted", intro)), content),
+      h("p.local", icon("shield", 16), "Spracherkennung auf Ihrem eigenen Server")),
+    h("aside.scenery", wave(), h("div", h("h2", "Jedes Wort im Blick."), h("p", "Live-Transkripte, Protokolle und Aufgaben für Ihre Meetings."))));
+}
+
+function credential(text, input, help) {
+  const hidden = input.type === "password";
+  input.id = input.autocomplete + "-" + input.type;
+  input.placeholder = hidden ? "Passwort eingeben" : "Benutzername eingeben";
+  const toggle = hidden && h("button.plain.reveal", { type: "button", "aria-label": "Passwort anzeigen", onclick: () => {
+    const visible = input.type === "text";
+    input.type = visible ? "password" : "text";
+    toggle.setAttribute("aria-label", visible ? "Passwort anzeigen" : "Passwort verbergen");
+    toggle.replaceChildren(icon(visible ? "eye" : "hide"));
+  } }, icon("eye"));
+  return h("div.field", h("label", { htmlFor: input.id }, text), h("div.credential", icon(hidden ? "lock" : "user"), input, toggle), help && h("p.small.muted", help));
+}
 
 export function login() {
   const name = userName();
   const password = secret(false);
-  return h("div.page.door", h("h1", "Mitblick"), h("form.box", { onsubmit: doing(() => enter("/login", { name: name.value, password: password.value })) },
-    field("Benutzername", name), field("Passwort", password), h("div.row", h("button.main", "Anmelden")),
-    h("p.small.muted", "Passwort vergessen? Ein Administrator kann Ihnen ein neues geben.")));
+  return door("Willkommen zurück", "Melden Sie sich an, um Ihre Meetings zu öffnen.",
+    h("form.entry-form", { onsubmit: doing(() => enter("/login", { name: name.value, password: password.value })) },
+      credential("Benutzername", name), credential("Passwort", password), h("button.main", "Anmelden", icon("arrow")),
+      h("details.recovery", h("summary", "Passwort vergessen?"), h("p.small.muted", "Ein Administrator kann Ihnen ein neues vorläufiges Passwort geben."))));
 }
 
 export function setup(state) {
-  if (state.blocked) return h("div.page.door", h("h1", "Mitblick einrichten"), h("p.note.bad", "Mitblick ist für andere Geräte freigegeben, aber noch nicht geschützt. Setzen Sie MITBLICK_PASSWORD und starten Sie Mitblick neu. Das Passwort wird hier einmal abgefragt."));
+  if (state.blocked) return door("Mitblick einrichten", "Mitblick ist für andere Geräte freigegeben.", h("p.note.bad", "Setzen Sie MITBLICK_PASSWORD und starten Sie Mitblick neu. Das Passwort wird hier einmal abgefragt."));
   const code = secret(false);
   code.autocomplete = "off";
   const name = userName();
   const password = secret(true);
-  return h("div.page.door", h("h1", "Mitblick einrichten"), h("form.box", { onsubmit: doing(() => enter("/setup", { name: name.value, password: password.value, code: state.code ? code.value : "" })) },
-    h("p", "Legen Sie das erste Konto an. Es ist Administrator und kann weitere Konten anlegen. Schon vorhandene Meetings gehören danach zu diesem Konto."),
-    state.code && field("Einrichtungspasswort", code, "Der Wert von MITBLICK_PASSWORD. Er wird nur dieses eine Mal gebraucht."),
-    field("Benutzername", name), field("Passwort", password, LENGTH), h("div.row", h("button.main", "Konto anlegen"))));
+  return door("Mitblick einrichten", "Legen Sie das erste Administratorkonto an. Es übernimmt alle vorhandenen Meetings.",
+    h("form.entry-form", { onsubmit: doing(() => enter("/setup", { name: name.value, password: password.value, code: state.code ? code.value : "" })) },
+      state.code && credential("Einrichtungspasswort", code, "Einmalig den Wert von MITBLICK_PASSWORD eingeben."),
+      credential("Benutzername", name), credential("Passwort", password, LENGTH), h("button.main", "Konto anlegen", icon("arrow"))));
 }
 
 function passwordForm(done) {
@@ -568,7 +674,7 @@ function passwordForm(done) {
     h("h2", "Passwort ändern"), field("Bisheriges Passwort", old), field("Neues Passwort", fresh, `${LENGTH} Andere Geräte werden dabei abgemeldet.`), h("div.row", h("button.main", "Passwort ändern")));
 }
 
-export const firstPassword = () => h("div.page.door", h("h1", "Willkommen bei Mitblick"), h("p", "Sie haben ein vorläufiges Passwort bekommen. Legen Sie jetzt ein eigenes fest, das nur Sie kennen."), passwordForm(() => dispatchEvent(new Event("signedin"))));
+export const firstPassword = () => door("Willkommen bei Mitblick", "Ersetzen Sie Ihr vorläufiges Passwort durch ein eigenes.", passwordForm(() => dispatchEvent(new Event("signedin"))));
 
 export function account(user, users, refresh) {
   return h("div.page", h("header", back(), h("h1", "Konto"), h("p.muted", `Angemeldet als ${user.name}${user.admin ? " (Administrator)" : ""}`)),
@@ -597,3 +703,5 @@ function userList(users, refresh) {
       h("h2", "Neues Konto"), h("div.pair", field("Benutzername", name), field("Vorläufiges Passwort", password, `${LENGTH} Bei der ersten Anmeldung wird ein eigenes festgelegt.`)),
       check(admin, "Administrator", "Darf Konten verwalten und die KI einrichten."), h("div.row", h("button.main", "Konto anlegen"))));
 }
+
+

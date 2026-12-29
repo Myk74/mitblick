@@ -1,3 +1,4 @@
+import { icon } from "./icons.js";
 import { api, clock, doing, h, toast } from "./ui.js";
 import { current } from "./recorder.js";
 import * as pages from "./pages.js";
@@ -12,35 +13,46 @@ const tabs = {};
 // ── The list on the left ──────────────────────────────────────────────────────────────────────────
 
 const account = h("div.account");
-const search = h("input", { type: "search", placeholder: "Suchen", "aria-label": "Meetings durchsuchen", oninput: () => { clearTimeout(search.wait); search.wait = setTimeout(list, 250); } });
-const nav = h("nav", { "aria-label": "Meetings" });
+const search = h("input", { type: "search", placeholder: "Meetings suchen", "aria-label": "Meetings durchsuchen", oninput: () => { clearTimeout(search.wait); search.wait = setTimeout(list, 250); } });
+const nav = h("nav.history", { "aria-label": "Meetings" });
 const brand = () => h("a.brand", { href: "#/" }, h("img", { src: "icon.svg", alt: "" }), "Mitblick");
-side.append(h("header", brand(), h("button.main", { onclick: () => (location.hash = "/") }, "Neues Meeting"), search), nav,
-  h("footer", [["fragen", "Alle Meetings fragen"], ["themen", "Themen und Unterlagen"], ["aufgaben", "Aufgaben"], ["statistik", "Statistik"], ["einstellungen", "Einstellungen"]].map(([to, text]) => h("a", { href: `#/${to}` }, text)), account));
+const link = (to, symbol, label) => h("a", { href: "#/" + to }, icon(symbol), label);
+const running = () => h("a.running", { hidden: true }, h("span.dot"), "Zur Aufnahme");
+const activeMeeting = running();
+const mobileMeeting = running();
+side.append(h("header", brand()), activeMeeting,
+  h("nav.links", { "aria-label": "Hauptmenü" }, link("", "plus", "Neues Meeting"),
+    link("fragen", "sparkle", "Fragen an die KI"), link("themen", "folder", "Themen & Unterlagen"),
+    link("aufgaben", "tasks", "Aufgaben"), link("statistik", "chart", "Statistik")),
+  h("div.library", h("h2.eyebrow", "Meine Meetings"), h("div.search", icon("search", 17), search), nav),
+  h("footer", link("einstellungen", "settings", "Einstellungen"), account));
 
-
-// On a phone the list is a drawer behind the menu button.
-const opener = h("button", { "aria-expanded": "false", "aria-controls": "side", onclick: () => menu(!document.body.classList.contains("menu")) }, "Menü");
+const opener = h("button.plain", { "aria-expanded": "false", "aria-controls": "side", "aria-label": "Menü", onclick: () => menu(!document.body.classList.contains("menu")) }, icon("menu"));
 const shade = h("div.shade", { onclick: () => menu(false) });
-document.getElementById("top").append(brand(), opener);
+document.getElementById("top").append(brand(), mobileMeeting, opener);
 document.body.append(shade);
 function menu(open) {
   document.body.classList.toggle("menu", open);
   opener.setAttribute("aria-expanded", open);
-  opener.textContent = open ? "Schließen" : "Menü";
+  opener.setAttribute("aria-label", open ? "Schließen" : "Menü");
+  opener.replaceChildren(icon(open ? "close" : "menu"));
+  main.inert = open;
 }
-side.addEventListener("click", (e) => { if (e.target.closest("a, header button")) menu(false); });
+matchMedia("(max-width: 860px)").addEventListener("change", () => menu(false));
+side.addEventListener("click", (e) => { if (e.target.closest("a, footer button")) menu(false); });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("menu")) { menu(false); opener.focus(); } });
 
 function paintAccount(user) {
-  account.replaceChildren(h("a.name", { href: "#/konto", title: `Konto von ${user.name}` }, user.name), h("button.plain.small", { onclick: doing(async () => {
-    if (current) throw new Error("Bitte beenden Sie zuerst das laufende Meeting.");
-    await api("POST", "/logout");
-    nav.replaceChildren();
-    search.value = "";
-    history.replaceState(null, "", "#/");
-    show();
-  }) }, "Abmelden"));
+  const initials = user.name.trim().split(/\s+/).slice(0, 2).map(x => x[0]).join("").toUpperCase();
+  account.replaceChildren(h("a.name", { href: "#/konto", title: `Konto von ${user.name}` },
+    h("span.avatar", { "aria-hidden": true }, initials),
+    h("span.identity", h("b", user.name), h("span.muted", user.admin ? "Administrator" : "Mein Konto"))),
+    h("button.plain", { title: "Abmelden", "aria-label": "Abmelden", onclick: doing(async () => {
+      if (current) throw new Error("Bitte beenden Sie zuerst das laufende Meeting.");
+      await api("POST", "/logout");
+      history.replaceState(null, "", "#/");
+      show();
+    }) }, icon("logout", 17)));
 }
 
 const STATUS = { live: "Läuft", working: "Wird fertiggestellt", transcribing: "Wird mitgeschrieben" };
@@ -59,11 +71,12 @@ async function list() {
       h("span.small.muted.num", STATUS[m.status] ?? `${clock(m.duration_ms)}${m.media_kind === "video" ? " · Video" : ""}${m.open_tasks ? ` · ${m.open_tasks} offen` : ""}`), m.found && h("span.small.muted.found", m.found))];
   }));
   if (found.some((m) => m.status !== "done")) list.wait = setTimeout(list, 3000);
-  if (!found.length) nav.append(h("p.muted.small.day", search.value ? "Nichts gefunden." : "Ihre Meetings erscheinen hier."));
+  if (!found.length) nav.append(h("p.muted.small.day", search.value ? "Keine Treffer." : "Hier finden Sie Ihre Meetings nach der Aufnahme."));
   light();
 }
+function pageHash() { return location.hash.startsWith("#/thema/") ? "#/themen" : location.hash || "#/"; }
 function light() {
-  for (const a of side.querySelectorAll("nav a, footer a")) a.getAttribute("href") === (location.hash || "#/") ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+  for (const a of side.querySelectorAll("nav a, footer a")) a.getAttribute("href") === (pageHash()) ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
 }
 
 // ── Pages ─────────────────────────────────────────────────────────────────────────────────────────
@@ -78,12 +91,20 @@ async function show(fresh = true, polled = false) {
     if (mine !== turn) return;
     side.hidden = !state.user || state.user.must_change;
     if (side.hidden) {
+      ++asked;
+      nav.replaceChildren();
+      search.value = "";
+      document.title = "Mitblick";
       menu(false);
       shown?.close?.();
       shown = null;
       return main.replaceChildren(state.setup ? pages.setup(state) : state.login ? pages.login() : pages.firstPassword());
     }
     paintAccount(state.user);
+    for (const link of [activeMeeting, mobileMeeting]) {
+      link.hidden = !current || (page === "meeting" && current.meeting.id === id);
+      if (current) link.href = "#/meeting/" + current.meeting.id;
+    }
     let el;
     let again = 0;
     if (page === "meeting" && id) {
@@ -113,6 +134,7 @@ async function show(fresh = true, polled = false) {
     const typing = polled && main.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
     if (!typing) {
       main.replaceChildren(el);
+      document.title = (el.querySelector("h1")?.textContent || el.querySelector(".title-input")?.value || "Übersicht") + " · Mitblick";
       if (fresh) main.focus({ preventScroll: true });
       main.scrollTop = fresh ? 0 : top;
     } else again ||= 1500;
@@ -138,8 +160,10 @@ function refresh() {
   show(false);
 }
 
-addEventListener("hashchange", () => { menu(false); show(); });
+addEventListener("hashchange", () => { menu(false); show().then(list); });
 addEventListener("signedin", () => show().then(list));
 addEventListener("signedout", () => { if (!side.hidden) show(); });
 side.hidden = true; // until it is known who is here
 show().then(list);
+
+

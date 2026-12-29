@@ -70,4 +70,4 @@ Am Handy passt sich die Oberfläche an. Aufnehmen lassen sich dort Gespräche vo
 
 - Die Oberfläche gibt es nur auf Deutsch.
 - Es gibt keine Handy-App, keinen Geräteabgleich, kein Teilen von Meetings zwischen Konten und keinen Kalender.
-- Fremde Teile: sherpa-onnx (Apache 2.0), Silero VAD (MIT), Parakeet-Modell von NVIDIA (CC BY 4.0), Stimmmodell CAM++ aus 3D-Speaker (Apache 2.0), pypdf (BSD), PyAV und FFmpeg (BSD/LGPL), FastAPI (MIT).
+- Fremde Teile: sherpa-onnx (Apache 2.0), Silero VAD (MIT), Parakeet-Modell von NVIDIA (CC BY 4.0), Stimmmodell CAM++ aus 3D-Speaker (Apache 2.0), pypdf (BSD), PyAV und FFmpeg (BSD/LGPL), FastAPI (MIT), Schrift Inter (SIL OFL 1.1).
