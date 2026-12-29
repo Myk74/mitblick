@@ -1,0 +1,19 @@
+name: mitblick
+services:
+  mitblick:
+    build: .
+    image: mitblick:0.1.0
+    restart: unless-stopped
+    # Nur dieser PC kann Mitblick öffnen. Mehr dazu in der README.md.
+    ports: ["127.0.0.1:${MITBLICK_PORT:-8090}:8080"]
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+      MITBLICK_PASSWORD: ${MITBLICK_PASSWORD:-}
+      MITBLICK_HOSTS: ${MITBLICK_HOSTS:-}
+    volumes: ["daten:/data"]
+    # Damit eine KI auf diesem PC (zum Beispiel Ollama) erreichbar ist.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+volumes:
+  daten:

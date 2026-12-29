@@ -1,0 +1,7 @@
+.git
+tests
+*.md
+*.bat
+**/__pycache__
+.env
+.github

@@ -1,0 +1,1 @@
+Nur nötig, wenn Ihre Firma verschlüsselte Verbindungen prüft und der Start mit CERTIFICATE_VERIFY_FAILED abbricht: Legen Sie das Firmenzertifikat als .crt-Datei (PEM) in diesen Ordner und starten Sie erneut.
