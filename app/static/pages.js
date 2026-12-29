@@ -624,8 +624,8 @@ const userName = () => h("input", { type: "text", autocomplete: "username", requ
 const enter = async (path, body) => { await api("POST", path, body); dispatchEvent(new Event("signedin")); };
 const LENGTH = "Mindestens 10 Zeichen.";
 
-function door(heading, intro, content) {
-  return h("div.door",
+function door(heading, intro, content, mode = "setup") {
+  return h("div.door." + mode,
     h("section.entry",
       h("div.brand", h("img", { src: "icon.svg", alt: "" }), "Mitblick"),
       h("div.credentials", h("header", h("h1", heading), h("p.muted", intro)), content),
@@ -652,7 +652,7 @@ export function login() {
   return door("Willkommen zurück", "Melden Sie sich an, um Ihre Meetings zu öffnen.",
     h("form.entry-form", { onsubmit: doing(() => enter("/login", { name: name.value, password: password.value })) },
       credential("Benutzername", name), credential("Passwort", password), h("button.main", "Anmelden", icon("arrow")),
-      h("details.recovery", h("summary", "Passwort vergessen?"), h("p.small.muted", "Ein Administrator kann Ihnen ein neues vorläufiges Passwort geben."))));
+      h("details.recovery", h("summary", "Passwort vergessen?"), h("p.small.muted", "Ein Administrator kann Ihnen ein neues vorläufiges Passwort geben."))), "signin");
 }
 
 export function setup(state) {
